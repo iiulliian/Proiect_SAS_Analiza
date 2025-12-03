@@ -1,0 +1,150 @@
+/*******************************************************************/
+/* SECTIUNEA 0: OPTIUNI INITIALE SI SETUP                          */
+/*******************************************************************/
+OPTIONS NONOTES NOSTIMER NOSOURCE NOSYNTAXCHECK; 
+TITLE 'Proiect Analiza Datelor - SAS Studio (Versiune Corectata)';
+
+/* Definim calea absoluta catre folderul tau */
+%let path = /home/u64404632/project_sas; 
+
+
+/*******************************************************************/
+/* SECTIUNEA 1: IMPORTUL DATELOR NON-SAS (CERINTA 1: Import)        */
+/*******************************************************************/
+
+/* 1. Importam datele despre PRODUSE (products.csv) */
+proc import datafile="&path./products.csv"
+    out=WORK.products 
+    dbms=csv
+    replace;
+    guessingrows=200;
+run;
+
+/* 2. Importam datele despre CLIENTI (customers.csv) */
+proc import datafile="&path./customers.csv"
+    out=WORK.customers
+    dbms=csv
+    replace;
+    guessingrows=300;
+run;
+
+/* 3. Importam datele despre VANZARI (sales.csv) */
+proc import datafile="&path./sales.csv"
+    out=WORK.sales
+    dbms=csv
+    replace;
+    guessingrows=500;
+run;
+
+
+/*******************************************************************/
+/* SECTIUNEA 2: JONCTIUNI ȘI PRELUCRARE INITIALA (CERINTA 2: Interogari/Joncțiuni) */
+/*******************************************************************/
+
+/* Obiectiv: Cream MASTER_DATA. ATENTIE: Folosim numele de coloane exacte (ex: category, unit_price, date, region) */
+PROC SQL;
+    CREATE TABLE WORK.MASTER_DATA AS
+    SELECT 
+        A.*, /* Pastram toate coloanele din Vanzari (A) */
+        
+        /* Adaugam detalii despre Produs (B) */
+        B.product_name, 
+        B.category, /* CORECTAT: Folosim 'category' in loc de 'Product_Category' */
+        B.cost, 
+        
+        /* Adaugam detalii despre Client (C) */
+        C.age,
+        C.gender,
+        C.income,
+        C.region /* CORECTAT: Folosim 'region' in loc de 'Country' si 'Segment' */
+
+    FROM 
+        WORK.sales AS A 
+    LEFT JOIN 
+        WORK.products AS B ON A.product_id = B.product_id
+    LEFT JOIN 
+        WORK.customers AS C ON A.customer_id = C.customer_id
+    ORDER BY 
+        A.date; /* CORECTAT: Folosim 'date' in loc de 'Order_Date' */
+QUIT;
+
+
+/*******************************************************************/
+/* SECTIUNEA 3: CALCULUL VARIABILELOR DE PERFORMANTA               */
+/*******************************************************************/
+
+/* Obiectiv: Calculam Profitul Total si Venitul */
+DATA WORK.MASTER_DATA_ANALYTICS;
+    SET WORK.MASTER_DATA;
+
+    /* Pretul de vanzare se numeste 'unit_price' in setul de date 'sales' */
+    
+    /* 1. Calculam Profitul pe unitate */
+    Profit_Per_Unit = unit_price - Cost; 
+    
+    /* 2. Calculam Venitul Total (Revenue) din vanzare */
+    Revenue = quantity * unit_price; 
+    
+    /* 3. Calculam Castigul Total (Total Profit/Loss) */
+    Total_Gain = quantity * Profit_Per_Unit; 
+    
+    /* Formatare si Etichetare */
+    FORMAT date DATE9.;
+    FORMAT unit_price cost Revenue Total_Gain DOLLAR15.2;
+    LABEL Total_Gain = 'Profit Total Tranzactie';
+RUN;
+
+
+/*******************************************************************/
+/* SECTIUNEA 4: FILTRAREA CU PARAMETRI ȘI RAPORTARE (CERINTA 3, 4, 5) */
+/*******************************************************************/
+
+/* CERINTA 3: Folosirea parametrilor. 
+   Definim un parametru macro pentru a filtra usor (ex: regiunea West) */
+%let Selected_Region = 'West'; 
+
+/* 4.1. Filtram datele pentru regiunea selectata (Parametrul &Selected_Region) */
+DATA WORK.FILTERED_DATA;
+    SET WORK.MASTER_DATA_ANALYTICS;
+    WHERE region = &Selected_Region; /* Filtreaza doar inregistrarile pentru Regiunea selectata */
+RUN;
+
+
+/* CERINTA 4: Prelucrari Statistice (Pe datele filtrate) */
+PROC MEANS DATA=WORK.FILTERED_DATA MAXDEC=2;
+    TITLE "4. Prelucrari Statistice: Sumarul Vanzarilor pentru Regiunea &Selected_Region";
+    VAR Revenue Total_Gain;
+    OUTPUT OUT=STATS_SUMMARY SUM(Revenue Total_Gain) = Total_Revenue Total_Profit;
+RUN;
+
+
+/* CERINTA 5: Rapoarte (Tabel detaliat) */
+PROC TABULATE DATA=WORK.FILTERED_DATA;
+    TITLE "5. Raport: Performanta Vanzarilor pe Categorie de Produs in Regiunea &Selected_Region";
+    CLASS category; /* CORECTAT: Folosim 'category' */
+    VAR Revenue Total_Gain;
+    TABLE category, (Revenue Total_Gain) * (N MEAN SUM);
+    KEYLABEL SUM='Total' MEAN='Medie';
+RUN;
+
+
+/* CERINTA 5: Grafice (Vizualizare pe Categoria de Produs) */
+PROC SGPLOT DATA=WORK.FILTERED_DATA;
+    TITLE "5. Grafic: Profitul Total (Total Gain) pe Categoria de Produs in Regiunea &Selected_Region";
+    HBAR category / RESPONSE=Total_Gain STAT=SUM; 
+    XAXIS LABEL='Categorie de Produs';
+    YAXIS LABEL='Profit Total (Suma)';
+RUN;
+
+
+/*******************************************************************/
+/* SECTIUNEA 5: ANALIZA COMPONENTELOR PRINCIPALE (CERINTA 6: PCA)   */
+/*******************************************************************/
+
+/* Obiectiv: Reducem dimensionalitatea, folosind variabilele numerice disponibile. */
+
+/* Selectam variabilele numerice cheie pentru PCA: age, income, quantity, unit_price. */
+PROC PRINCOMP DATA=WORK.MASTER_DATA_ANALYTICS N=3 OUT=PCA_COMPONENTS;
+    TITLE "6. Analiza Componentelor Principale (PCA) - Reducerea Dimensionalitatii";
+    VAR age income quantity unit_price; /* CORECTAT: Folosim numele corecte ale coloanelor */
+RUN;
